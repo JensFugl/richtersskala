@@ -695,7 +695,7 @@ const ConcertRow = ({ e, i, isPast, expanded, setExpanded, calMenu, setCalMenu }
         html`<div style=${{ background:'var(--card-bg)', border:'1px solid var(--border)', padding: isMobile ? '20px' : '28px 32px', marginBottom:'2px', display:'grid', gridTemplateColumns: (isMobile || isPast) ? '1fr' : '1fr auto', gap: isMobile ? '20px' : '32px', alignItems:'start', overflowWrap:'anywhere' }}>
           <div>
             ${e.description && e.description !== 'TBA' && (
-              html`<div className="body" style=${{ marginBottom:'16px' }}>${e.description}</div>`
+              html`<div className="body" style=${{ marginBottom:'16px', whiteSpace:'pre-line' }}>${e.description}</div>`
             )}
             <div style=${{ display:'flex', flexWrap:'wrap', gap:'24px 36px', marginTop:'8px' }}>
               ${[['Dato', e.date], ['Kl.', e.time !== 'TBA' ? e.time : '—'], ['Sted', e.venue], ...(e.address ? [['Adresse', e.address]] : []),

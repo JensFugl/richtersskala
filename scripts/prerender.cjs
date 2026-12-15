@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes the upcoming concerts into the static HTML of index.html, so search engines
-// see them without running JavaScript, and sets today's date in sitemap.xml.
+// see them without running JavaScript. When that changes index.html, sitemap.xml gets today's date.
 //
 // It opens the real page in a headless browser and takes the concerts' structured data
 // (MusicEvent) that the page itself builds from concerts.json, so the logic lives in one place.
@@ -76,12 +76,17 @@ function replaceOnce(text, re, replacement, what) {
     html = replaceOnce(html, /(<!-- koncerter:start[^>]*-->)[\s\S]*?(\n\s*<!-- koncerter:end -->)/,
       `<!-- koncerter:start (skrevet af scripts/prerender.cjs) -->\n${concertList(data['@graph'])}\n    <!-- koncerter:end -->`,
       'koncerter:start/end');
+    const n = data['@graph'].length;
+    if (html === fs.readFileSync(INDEX, 'utf8')) {
+      console.log(`${n} kommende koncert(er); index.html var allerede opdateret.`);
+      return;
+    }
     fs.writeFileSync(INDEX, html);
 
+    // Only a real change moves lastmod, so the daily run does not commit for nothing
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
     fs.writeFileSync(SITEMAP, fs.readFileSync(SITEMAP, 'utf8').replace(/<lastmod>[^<]*<\/lastmod>/, `<lastmod>${today}</lastmod>`));
-
-    console.log(`${data['@graph'].length} kommende koncert(er) skrevet til index.html; sitemap.xml lastmod = ${today}`);
+    console.log(`${n} kommende koncert(er) skrevet til index.html; sitemap.xml lastmod = ${today}`);
   } finally {
     await browser.close();
     server.close();
