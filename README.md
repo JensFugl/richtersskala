@@ -52,7 +52,8 @@ koncert-/begivenhedsresultater.
 
 Koncerterne skrives også direkte ind i HTML'en i index.html (mellem
 `koncerter:start`/`koncerter:end` og i `<script id="events-jsonld">`), så Google
-kan se dem uden at køre JavaScript. Det gør `scripts/prerender.cjs`, som den
+kan se dem uden at køre JavaScript. Samtidig skrives en kopi af concerts.json ind i
+`<script id="concerts-data">`, så forsiden viser næste koncert med det samme. Det gør `scripts/prerender.cjs`, som den
 natlige koncert-opdatering kører (se Koncerter). Når HTML'en ændres, får
 sitemap.xml dagens dato som `lastmod`.
 

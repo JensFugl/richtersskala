@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Writes the upcoming concerts into the static HTML of index.html, so search engines
-// see them without running JavaScript. When that changes index.html, sitemap.xml gets today's date.
+// see them without running JavaScript, and a copy of concerts.json, so the page shows
+// the next concert at once. When that changes index.html, sitemap.xml gets today's date.
 //
 // It opens the real page in a headless browser and takes the concerts' structured data
 // (MusicEvent) that the page itself builds from concerts.json, so the logic lives in one place.
@@ -73,6 +74,9 @@ function replaceOnce(text, re, replacement, what) {
     const json = JSON.stringify(data).replace(/</g, '\\u003c');  // never close the <script> early
     html = replaceOnce(html, /<script type="application\/ld\+json" id="events-jsonld">[\s\S]*?<\/script>/,
       `<script type="application/ld+json" id="events-jsonld">${json}</script>`, 'events-jsonld');
+    const concerts = JSON.stringify(JSON.parse(fs.readFileSync(path.join(ROOT, 'concerts.json'), 'utf8'))).replace(/</g, '\\u003c');
+    html = replaceOnce(html, /<script type="application\/json" id="concerts-data">[\s\S]*?<\/script>/,
+      `<script type="application/json" id="concerts-data">${concerts}</script>`, 'concerts-data');
     html = replaceOnce(html, /(<!-- koncerter:start[^>]*-->)[\s\S]*?(\n\s*<!-- koncerter:end -->)/,
       `<!-- koncerter:start (skrevet af scripts/prerender.cjs) -->\n${concertList(data['@graph'])}\n    <!-- koncerter:end -->`,
       'koncerter:start/end');
