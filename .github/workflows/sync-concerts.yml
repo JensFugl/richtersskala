@@ -1,0 +1,118 @@
+# Updates the concerts on the website from the Google Sheet "Koncert kalender".
+#
+# Runs every night, right after changes to the sync itself are merged, and on demand
+# (Actions → "Opdater koncerter fra arket" → Run workflow). It only commits when something
+# changed. If the sheet cannot be read, or rows in it cannot be shown, it opens an issue
+# assigned to the repository owner (GitHub emails them); the issue is closed again once
+# a run goes through cleanly.
+name: Opdater koncerter fra arket
+
+on:
+  schedule:
+    - cron: '17 3 * * *'   # every night, 04:17 Danish winter time
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/sync-concerts.cjs
+      - scripts/prerender.cjs
+      - .github/workflows/sync-concerts.yml
+
+permissions:
+  contents: write   # commit the updated concerts
+  issues: write     # report problems
+  actions: write    # keep this schedule enabled
+  pages: write      # ask GitHub Pages to republish
+
+concurrency:
+  group: sync-concerts
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPORT: /tmp/koncert-rapport.md
+      LABEL: koncert-opdatering
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Læs arket og opdater concerts.json
+        id: sync
+        run: |
+          if SYNC_REPORT="$REPORT" node scripts/sync-concerts.cjs; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skriv koncerterne ind i HTML'en (SEO)
+        if: steps.sync.outputs.ok == 'true'
+        run: |
+          if ! { npm install --no-save --no-package-lock --no-audit --no-fund playwright@1 \
+                 && npx playwright install --with-deps chromium \
+                 && node scripts/prerender.cjs; }; then
+            printf '\n- Koncerterne blev opdateret, men kunne ikke skrives ind i sidens HTML til søgemaskiner (scripts/prerender.cjs fejlede). Siden virker stadig. Se loggen: %s\n' \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$REPORT"
+          fi
+
+      - name: Gem og udgiv ændringer
+        if: steps.sync.outputs.ok == 'true'
+        run: |
+          git add concerts.json index.html sitemap.xml
+          if git diff --cached --quiet; then
+            echo "Ingen ændringer."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Opdater koncerter fra Google-arket"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          # Pushes made with the workflow token may not start a Pages build on their own
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent || echo "Kunne ikke bede Pages om at genudgive; det sker ved næste push."
+
+      - name: Meld problemer som issue
+        if: always()
+        run: |
+          gh label create "$LABEL" --color D93F0B --description "Automatisk koncert-opdatering" --force >/dev/null || true
+          issue=$(gh issue list --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ "${{ steps.sync.outcome }}" != "success" ] && [ ! -s "$REPORT" ]; then
+            printf 'Koncert-opdateringen stoppede uventet. Se loggen: %s\n' \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$REPORT"
+          fi
+          if [ -s "$REPORT" ]; then
+            if [ "${{ steps.sync.outputs.ok }}" = "true" ]; then
+              title="Koncert-arket skal rettes"
+            else
+              title="Koncert-opdateringen fejlede"
+            fi
+            printf '\n---\n_Skrevet automatisk af [koncert-opdateringen](%s). Issuet lukker af sig selv, når problemet er løst._\n' \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/sync-concerts.yml" >> "$REPORT"
+            if [ -z "$issue" ]; then
+              gh issue create --title "$title" --body-file "$REPORT" --label "$LABEL" \
+                --assignee "$GITHUB_REPOSITORY_OWNER" \
+                || gh issue create --title "$title" --body-file "$REPORT" --label "$LABEL"
+            elif [ "$(gh issue view "$issue" --json body --jq .body | tr -d '\r')" != "$(tr -d '\r' < "$REPORT")" ]; then
+              # Only a new problem gives a new comment (and email); the same one every night stays quiet
+              gh issue edit "$issue" --title "$title" --body-file "$REPORT"
+              gh issue comment "$issue" --body-file "$REPORT"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Løst: koncert-opdateringen kørte igen uden problemer."
+          fi
+
+      - name: Hold den daglige kørsel slået til
+        if: always()
+        # GitHub pauses schedules in public repositories after 60 days without commits
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/sync-concerts.yml/enable" --silent || true
+
+      - name: Markér kørslen som fejlet
+        if: steps.sync.outputs.ok != 'true'
+        run: exit 1
