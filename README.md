@@ -39,6 +39,7 @@ Derudover skal DNS hos one.com pege på GitHub:
   (maks. 2400 px bred) og `navn-1200.jpg` (1200 px bred, til mobil og
   galleri-miniaturer). Nye fotos skal også have begge udgaver
 - robots.txt, sitemap.xml — til søgemaskiner
+- scripts/prerender.cjs — skriver koncerterne ind i den statiske HTML (se SEO)
 
 ## SEO
 
@@ -46,6 +47,19 @@ Titel, beskrivelse, delings-billede (Open Graph) og struktureret data om koret
 ligger i `<head>` i index.html. Struktureret data for koncerterne (MusicEvent)
 genereres automatisk ud fra concerts.json, så de kan vises i Googles
 koncert-/begivenhedsresultater.
+
+**Efter hver ændring i concerts.json** skal du køre:
+
+    node scripts/prerender.cjs
+
+Scriptet åbner siden i en headless browser og skriver de kommende koncerter og
+deres strukturerede data direkte ind i HTML'en i index.html (mellem
+`koncerter:start`/`koncerter:end` og i `<script id="events-jsonld">`). Så kan
+Google se koncerterne uden at køre JavaScript. Scriptet sætter også dagens dato
+som `lastmod` i sitemap.xml. Det kræver Playwright med Chromium
+(`npm i -g playwright && npx playwright install chromium`). Når siden indlæses,
+opdaterer den selv de strukturerede data, så overståede koncerter forsvinder,
+også selv om scriptet ikke er kørt.
 
 Alle absolutte adresser (canonical, og:url, struktureret data, sitemap.xml og
 robots.txt) bruger `https://www.richtersskala.dk/`, fordi det er den adresse,
