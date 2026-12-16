@@ -1320,51 +1320,80 @@ const Footer = () => {
       const ctx = rumbleCtxRef.current;
 
       const render = () => {
-        const duration = 0.7 + mag * 0.05;
-        const sampleCount = Math.floor(ctx.sampleRate * duration);
-        const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+        const sr = ctx.sampleRate;
+        const duration = 1.1 + mag * 0.12;
+        const n = Math.floor(sr * duration);
+        const buffer = ctx.createBuffer(1, n, sr);
         const data = buffer.getChannelData(0);
-        for (let i = 0; i < sampleCount; i++) data[i] = Math.random() * 2 - 1;
+
+        // Brown noise (deep, rolling rather than hissy)
+        let last = 0;
+        for (let i = 0; i < n; i++) {
+          last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+          data[i] = last * 3.5;
+        }
+        // Irregular swells: random slow amplitude waves so it heaves instead of droning steadily
+        const knots = Math.ceil(duration * 7);
+        const levels = Array.from({ length: knots + 2 }, () => 0.35 + Math.random() * 0.65);
+        for (let i = 0; i < n; i++) {
+          const pos = (i / n) * knots, k = Math.floor(pos), f = pos - k;
+          const s = f * f * (3 - 2 * f);
+          data[i] *= levels[k] * (1 - s) + levels[k + 1] * s;
+        }
+        // A few deep thuds/jolts (decaying, pitch-dropping sine bursts)
+        const thuds = 1 + Math.floor(mag / 3);
+        for (let t = 0; t < thuds; t++) {
+          const start = Math.floor((t === 0 ? 0.02 : Math.random() * 0.6) * n);
+          const len = Math.floor(sr * (0.25 + Math.random() * 0.2));
+          const amp = 0.8 + Math.random() * 0.5;
+          let phase = 0;
+          for (let i = 0; i < len && start + i < n; i++) {
+            const tt = i / sr;
+            phase += 2 * Math.PI * (55 * Math.exp(-tt * 4) + 28) / sr;
+            data[start + i] += Math.sin(phase) * amp * Math.exp(-tt * 9);
+          }
+        }
 
         const t0 = ctx.currentTime + 0.01;
-        const peakVol = Math.min(0.55, 0.08 + mag * 0.05);
+        const peakVol = Math.min(0.6, 0.12 + mag * 0.05);
         const out = ctx.createGain();
-        out.gain.setValueAtTime(0, t0);
-        out.gain.linearRampToValueAtTime(peakVol, t0 + 0.04);
+        out.gain.setValueAtTime(0.0001, t0);
+        out.gain.exponentialRampToValueAtTime(peakVol, t0 + 0.12);
+        out.gain.setValueAtTime(peakVol, t0 + duration * 0.45);
         out.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
         out.connect(ctx.destination);
 
-        // Deep sub-bass body (felt on headphones / laptop speakers)
-        const sub = ctx.createBufferSource();
-        sub.buffer = buffer;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = 'lowpass';
-        lowpass.frequency.value = 90 + mag * 6;
-        lowpass.Q.value = 0.8;
-        const peaking = ctx.createBiquadFilter();
-        peaking.type = 'peaking';
-        peaking.frequency.value = 55;
-        peaking.Q.value = 1.2;
-        peaking.gain.value = 6;
-        sub.connect(lowpass).connect(peaking).connect(out);
+        lowpass.frequency.value = 75 + mag * 4;
+        lowpass.Q.value = 0.7;
+        src.connect(lowpass);
 
-        // Upper rumble so small phone speakers (which can't reproduce <~200 Hz) still carry it
-        const mid = ctx.createBufferSource();
-        mid.buffer = buffer;
-        const band = ctx.createBiquadFilter();
-        band.type = 'bandpass';
-        band.frequency.value = 220 + mag * 10;
-        band.Q.value = 0.7;
+        // Sub-bass body (headphones / laptop speakers)
+        lowpass.connect(out);
+
+        // Growl layer for phone speakers: saturate the *low* signal so its harmonics
+        // follow the same deep motion, then trim everything above ~320 Hz (no hiss)
+        const drive = ctx.createGain();
+        drive.gain.value = 4;
         const shaper = ctx.createWaveShaper();
         const curve = new Float32Array(1024);
-        for (let i = 0; i < curve.length; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(x * 3); }
+        for (let i = 0; i < curve.length; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(x * 2.5); }
         shaper.curve = curve;
-        const midGain = ctx.createGain();
-        midGain.gain.value = 0.6;
-        mid.connect(band).connect(shaper).connect(midGain).connect(out);
+        const hpf = ctx.createBiquadFilter();
+        hpf.type = 'highpass';
+        hpf.frequency.value = 110;
+        const lpf2 = ctx.createBiquadFilter();
+        lpf2.type = 'lowpass';
+        lpf2.frequency.value = 320;
+        const growl = ctx.createGain();
+        growl.gain.value = 0.35;
+        lowpass.connect(drive).connect(shaper).connect(hpf).connect(lpf2).connect(growl).connect(out);
 
-        sub.start(t0); sub.stop(t0 + duration);
-        mid.start(t0); mid.stop(t0 + duration);
+        src.start(t0);
+        src.stop(t0 + duration);
       };
 
       if (ctx.state !== 'running') ctx.resume().then(render).catch(() => {});
