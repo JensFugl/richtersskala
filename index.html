@@ -1314,40 +1314,61 @@ const Footer = () => {
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
+      // iOS: let Web Audio play even when the ringer switch is on silent
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
       if (!rumbleCtxRef.current) rumbleCtxRef.current = new Ctx();
       const ctx = rumbleCtxRef.current;
-      if (ctx.state === 'suspended') ctx.resume();
 
-      const duration = 0.7 + mag * 0.05;
-      const sampleCount = Math.floor(ctx.sampleRate * duration);
-      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < sampleCount; i++) data[i] = Math.random() * 2 - 1;
+      const render = () => {
+        const duration = 0.7 + mag * 0.05;
+        const sampleCount = Math.floor(ctx.sampleRate * duration);
+        const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < sampleCount; i++) data[i] = Math.random() * 2 - 1;
 
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
+        const t0 = ctx.currentTime + 0.01;
+        const peakVol = Math.min(0.55, 0.08 + mag * 0.05);
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(0, t0);
+        out.gain.linearRampToValueAtTime(peakVol, t0 + 0.04);
+        out.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+        out.connect(ctx.destination);
 
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = 'lowpass';
-      lowpass.frequency.value = 90 + mag * 6;
-      lowpass.Q.value = 0.8;
+        // Deep sub-bass body (felt on headphones / laptop speakers)
+        const sub = ctx.createBufferSource();
+        sub.buffer = buffer;
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.value = 90 + mag * 6;
+        lowpass.Q.value = 0.8;
+        const peaking = ctx.createBiquadFilter();
+        peaking.type = 'peaking';
+        peaking.frequency.value = 55;
+        peaking.Q.value = 1.2;
+        peaking.gain.value = 6;
+        sub.connect(lowpass).connect(peaking).connect(out);
 
-      const peaking = ctx.createBiquadFilter();
-      peaking.type = 'peaking';
-      peaking.frequency.value = 55;
-      peaking.Q.value = 1.2;
-      peaking.gain.value = 6;
+        // Upper rumble so small phone speakers (which can't reproduce <~200 Hz) still carry it
+        const mid = ctx.createBufferSource();
+        mid.buffer = buffer;
+        const band = ctx.createBiquadFilter();
+        band.type = 'bandpass';
+        band.frequency.value = 220 + mag * 10;
+        band.Q.value = 0.7;
+        const shaper = ctx.createWaveShaper();
+        const curve = new Float32Array(1024);
+        for (let i = 0; i < curve.length; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(x * 3); }
+        shaper.curve = curve;
+        const midGain = ctx.createGain();
+        midGain.gain.value = 0.6;
+        mid.connect(band).connect(shaper).connect(midGain).connect(out);
 
-      const gain = ctx.createGain();
-      const peakVol = Math.min(0.55, 0.08 + mag * 0.05);
-      const t0 = ctx.currentTime;
-      gain.gain.setValueAtTime(0, t0);
-      gain.gain.linearRampToValueAtTime(peakVol, t0 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+        sub.start(t0); sub.stop(t0 + duration);
+        mid.start(t0); mid.stop(t0 + duration);
+      };
 
-      source.connect(lowpass).connect(peaking).connect(gain).connect(ctx.destination);
-      source.start(t0);
-      source.stop(t0 + duration);
+      if (ctx.state !== 'running') ctx.resume().then(render).catch(() => {});
+      else render();
     } catch (_) {}
   };
 
