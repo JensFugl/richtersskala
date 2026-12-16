@@ -365,6 +365,20 @@ function downloadICS(ev) {
 
 const CHOIR_JSONLD = { '@type': 'MusicGroup', '@id': `${SITE_URL}#kor`, name: 'Kammerkoret Richters Skala', url: SITE_URL };
 
+// The Danish calendar date as "2026-12-15", built from its parts so no time zone can shift it
+const isoDay = (year, month, day) => [year, String(month).padStart(2,'0'), String(day).padStart(2,'0')].join('-');
+
+// endDate from the data only, never a guessed length: the last day of a multi-day event,
+// else the end time when `time` is a range like "16:00-17:00", else the start date
+function eventEndJsonLd(ev) {
+  const { day, month, year } = parseDanishDate(ev.date);
+  const last = lastDayOf(ev, day);
+  if (last !== day) return isoDay(year, month, last);
+  const [, , , endH, endM] = (ev.time || '').match(TIME_RE) || [];
+  if (endH) return copenhagenTime(year, month, day, +endH, +endM).toISOString().replace('.000Z', 'Z');
+  return isoDay(year, month, day);
+}
+
 function eventJsonLd(ev) {
   const { day, month, year } = parseDanishDate(ev.date);
   const date = ymd(new Date(year, month - 1, day), '-');
@@ -375,6 +389,7 @@ function eventJsonLd(ev) {
     '@type': 'MusicEvent',
     name: `${ev.title} – Kammerkoret Richters Skala`,
     startDate: hasTime(ev) ? eventStartDate(ev).toISOString().replace('.000Z', 'Z') : date,
+    endDate: eventEndJsonLd(ev),
     eventStatus: 'https://schema.org/EventScheduled',
     eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
     ...(hasDescription(ev) && { description: ev.description }),
